@@ -167,6 +167,10 @@ def derive_netbird_runtime(config_dir: Path) -> tuple[Path, dict[str, str]]:
     # permission issues.
     env = {"NB_STATE_DIR": str(config_dir)}
     if not _is_root():
+        # NetBird stores the active profile and SSO login hint under
+        # XDG_CONFIG_HOME/netbird, independently of NB_STATE_DIR. On first
+        # login the desktop client may already have saved a different account.
+        env["XDG_CONFIG_HOME"] = str(config_dir.absolute() / ".config")
         user = getpass.getuser()
         return config_dir / user / "personal.json", env
 

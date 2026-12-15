@@ -36,7 +36,7 @@ uv run wingman --help     # Run CLI
 ## Architecture Notes
 
 - All platform branching is in `platform.py` — other modules are OS-agnostic
-- `platform.py` now also resolves NetBird runtime details per instance (`config` path + runtime env), including Linux non-root `NB_STATE_DIR` handling
+- `platform.py` now also resolves NetBird runtime details per instance (`config` path + runtime env), including Linux `NB_STATE_DIR` and per-instance `XDG_CONFIG_HOME` for rootless Linux profile and SSO state
 - `netbird.py` shells out to NetBird and supports runtime env injection for daemon startup; `run_up` also forwards `NB_STATE_DIR` and selects the instance's `--profile` (NetBird 0.72+) so the client doesn't fall back to the user's default profile
 - `instance.py` orchestrates but delegates to `config`, `daemon`, `netbird`, and `service` modules
 - Linux user systemd units include required runtime environment variables (for example `NB_STATE_DIR`) when persistence is registered; after registering a `--user` unit, `service.py` points the user at `loginctl enable-linger` if linger is off (a `--user` unit only starts on boot once linger is enabled)

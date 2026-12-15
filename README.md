@@ -122,6 +122,7 @@ wingman up personal
 Each named instance gets:
 - Its own config directory (`~/.config/wingman/<name>/`, user-owned)
 - An **isolated `NB_STATE_DIR`**, so a daemon never shares `/var/lib/netbird` with the system install (or another instance) and fight over the same WireGuard interface
+- A private `XDG_CONFIG_HOME` on rootless Linux. NetBird keeps each instance’s active profile and SSO login email under `<instance>/.config/netbird/`. Existing desktop profiles are left untouched.
 - A unique daemon socket (Unix socket on Linux/macOS, TCP port on Windows)
 - A unique WireGuard interface (`wt<N>` on Linux, `utun<N>` on macOS)
 

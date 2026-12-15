@@ -127,7 +127,8 @@ class TestDeriveNetbirdRuntime:
             config_path, env = derive_netbird_runtime(config_dir)
 
         assert config_path == config_dir / "alice" / "personal.json"
-        assert env == {"NB_STATE_DIR": str(config_dir)}
+        assert env["NB_STATE_DIR"] == str(config_dir)
+        assert env["XDG_CONFIG_HOME"] == str(config_dir / ".config")
 
     def test_linux_root_isolates_state_dir(self) -> None:
         config_dir = Path("/root/.config/wingman/office")
