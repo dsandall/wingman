@@ -94,7 +94,7 @@ wingman list
 wingman down work
 ```
 
-Omit `--setup-key` to log in interactively via SSO/OAuth instead.
+Omit `--setup-key` to log in interactively via SSO/OAuth instead. Each instance can use a different account. To move an existing instance to another account, delete `~/.config/wingman/<name>/xdg-config/netbird/*.state.json` first: NetBird refuses a login that doesn't match the account it remembers.
 
 To keep instances running on boot without an active login session, enable linger once (the AUR package prints this reminder on install):
 
@@ -122,10 +122,16 @@ wingman up personal
 Each named instance gets:
 - Its own config directory (`~/.config/wingman/<name>/`, user-owned)
 - An **isolated `NB_STATE_DIR`**, so a daemon never shares `/var/lib/netbird` with the system install (or another instance) and fight over the same WireGuard interface
+- Its own **NetBird client config** (`<name>/xdg-config/`, Linux), so each instance remembers its own SSO account and `wingman up` leaves your primary install's `~/.config/netbird` alone
 - A unique daemon socket (Unix socket on Linux/macOS, TCP port on Windows)
 - A unique WireGuard interface (`wt<N>` on Linux, `utun<N>` on macOS)
 
 On Linux the daemon lifecycle is owned by **systemd**: `up` registers a `systemctl --user` unit and starts it (so instances survive reboot once linger is enabled), and `down` stops it — `status`/`list` query systemd directly. Where no service manager is available (containers, macOS, Windows), wingman falls back to supervising a `netbird service run` daemon directly, tracked via PID files. Either way it connects with `netbird up` once the daemon is reachable.
+
+### Limitations
+
+- With `sudo wingman`, and on macOS, NetBird's client config can't be isolated: instances share the remembered SSO account with each other and with your primary install, so logging in to a second account can fail with `the login used a different account than this profile`. Use the rootless setup on Linux, or setup keys.
+- Instances started by an older wingman keep their old service definition until restarted: run `wingman down <name>`, then `wingman up <name>` with the options you created it with.
 
 ## Development
 
