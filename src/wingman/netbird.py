@@ -121,9 +121,9 @@ def run_up(
     if interface_name:
         cmd += ["--interface-name", interface_name]
     # NetBird 0.72+ selects a named profile; without --profile the client falls
-    # back to the user's *default* active profile (in ~/.config/netbird), which
-    # does not exist inside the instance's isolated NB_STATE_DIR. Pass both the
-    # profile and the runtime env so the client and daemon agree on the state.
+    # back to the active profile in its per-user config dir, which need not exist
+    # inside the instance's NB_STATE_DIR. Pass both the profile and the runtime
+    # env so the client and daemon agree on the state.
     if profile:
         cmd += ["--profile", profile]
     run_env = _merge_env(env)

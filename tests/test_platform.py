@@ -117,6 +117,13 @@ class TestDeriveDaemonAddr:
             assert addr == expected
 
 
+def _isolated_env(config_dir: Path) -> dict[str, str]:
+    return {
+        "NB_STATE_DIR": str(config_dir),
+        "XDG_CONFIG_HOME": str(config_dir / "xdg-config"),
+    }
+
+
 class TestDeriveNetbirdRuntime:
     @pytest.fixture(autouse=True)
     def _no_browser_launcher(self) -> Iterator[None]:
@@ -130,17 +137,22 @@ class TestDeriveNetbirdRuntime:
             patch("wingman.platform.sys.platform", "linux"),
             patch("wingman.platform._is_root", return_value=True),
             patch("wingman.platform.find_browser_launcher", return_value=launcher),
-            patch.dict("os.environ", {"BROWSER": "firefox"}, clear=True),
+            patch.dict(
+                "os.environ",
+                {"BROWSER": "firefox", "XDG_CONFIG_HOME": "/home/user/.cfg"},
+                clear=True,
+            ),
         ):
             runtime = derive_netbird_runtime(config_dir)
 
         assert runtime.client_env == {
-            "NB_STATE_DIR": str(config_dir),
+            **_isolated_env(config_dir),
             "BROWSER": str(launcher),
             "WINGMAN_USER_BROWSER": "firefox",
+            "WINGMAN_USER_XDG_CONFIG_HOME": "/home/user/.cfg",
         }
         # The daemon's env ends up in the systemd unit.
-        assert runtime.daemon_env == {"NB_STATE_DIR": str(config_dir)}
+        assert runtime.daemon_env == _isolated_env(config_dir)
 
     def test_linux_non_root_uses_state_dir(self) -> None:
         config_dir = Path("/home/user/.config/wingman/office")
@@ -152,8 +164,8 @@ class TestDeriveNetbirdRuntime:
             runtime = derive_netbird_runtime(config_dir)
 
         assert runtime.config_path == config_dir / "alice" / "personal.json"
-        assert runtime.daemon_env == {"NB_STATE_DIR": str(config_dir)}
-        assert runtime.client_env == {"NB_STATE_DIR": str(config_dir)}
+        assert runtime.daemon_env == _isolated_env(config_dir)
+        assert runtime.client_env == _isolated_env(config_dir)
 
     def test_linux_root_isolates_state_dir(self) -> None:
         config_dir = Path("/root/.config/wingman/office")
@@ -166,8 +178,8 @@ class TestDeriveNetbirdRuntime:
         assert runtime.config_path == config_dir / "config.json"
         # Root must also isolate NB_STATE_DIR, or the daemon shares
         # /var/lib/netbird with the system install and collides over wt0.
-        assert runtime.daemon_env == {"NB_STATE_DIR": str(config_dir)}
-        assert runtime.client_env == {"NB_STATE_DIR": str(config_dir)}
+        assert runtime.daemon_env == _isolated_env(config_dir)
+        assert runtime.client_env == _isolated_env(config_dir)
 
     def test_non_linux_uses_plain_config(self) -> None:
         config_dir = Path("/Users/user/.config/wingman/office")

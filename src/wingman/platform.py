@@ -182,7 +182,17 @@ def derive_netbird_runtime(config_dir: Path) -> NetbirdRuntime:
     # any other instance), inherits its active profile, and fights over that
     # profile's interface (e.g. wt0). Non-root additionally avoids /var/lib
     # permission issues.
-    env = {"NB_STATE_DIR": str(config_dir)}
+    #
+    # NB_STATE_DIR doesn't cover NetBird's per-user client config
+    # (<XDG_CONFIG_HOME>/netbird): the account email it sends as login hint, and
+    # the active profile. Every instance uses the same profile ID, so sharing
+    # that dir sends one account's email with another's login, which the daemon
+    # then rejects. A subdirectory, because programs netbird starts may write
+    # their own config there too.
+    env = {
+        "NB_STATE_DIR": str(config_dir),
+        "XDG_CONFIG_HOME": str(config_dir / "xdg-config"),
+    }
     if _is_root():
         config_path = config_dir / "config.json"
     else:
