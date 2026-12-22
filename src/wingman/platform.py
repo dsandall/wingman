@@ -9,6 +9,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from wingman.browser import find_browser_launcher, make_browser_env
+
 
 @dataclass(frozen=True)
 class PlatformConfig:
@@ -185,4 +187,9 @@ def derive_netbird_runtime(config_dir: Path) -> NetbirdRuntime:
         config_path = config_dir / "config.json"
     else:
         config_path = config_dir / getpass.getuser() / "personal.json"
-    return NetbirdRuntime(config_path=config_path, daemon_env=env, client_env=dict(env))
+
+    launcher = find_browser_launcher()
+    browser_env = make_browser_env(launcher, os.environ) if launcher else {}
+    return NetbirdRuntime(
+        config_path=config_path, daemon_env=env, client_env={**env, **browser_env}
+    )

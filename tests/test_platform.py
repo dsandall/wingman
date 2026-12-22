@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -117,6 +118,30 @@ class TestDeriveDaemonAddr:
 
 
 class TestDeriveNetbirdRuntime:
+    @pytest.fixture(autouse=True)
+    def _no_browser_launcher(self) -> Iterator[None]:
+        with patch("wingman.platform.find_browser_launcher", return_value=None):
+            yield
+
+    def test_linux_client_opens_browser_through_launcher(self) -> None:
+        config_dir = Path("/home/user/.config/wingman/office")
+        launcher = Path("/usr/bin/wingman-open-browser")
+        with (
+            patch("wingman.platform.sys.platform", "linux"),
+            patch("wingman.platform._is_root", return_value=True),
+            patch("wingman.platform.find_browser_launcher", return_value=launcher),
+            patch.dict("os.environ", {"BROWSER": "firefox"}, clear=True),
+        ):
+            runtime = derive_netbird_runtime(config_dir)
+
+        assert runtime.client_env == {
+            "NB_STATE_DIR": str(config_dir),
+            "BROWSER": str(launcher),
+            "WINGMAN_USER_BROWSER": "firefox",
+        }
+        # The daemon's env ends up in the systemd unit.
+        assert runtime.daemon_env == {"NB_STATE_DIR": str(config_dir)}
+
     def test_linux_non_root_uses_state_dir(self) -> None:
         config_dir = Path("/home/user/.config/wingman/office")
         with (
