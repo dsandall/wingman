@@ -225,7 +225,10 @@ class TestLinuxRegister:
                 config_path=Path("/home/user/.config/wingman/office/config.json"),
                 daemon_addr="unix:///home/user/.config/wingman/office/office.sock",
                 log_file=Path("/home/user/.config/wingman/office/daemon.log"),
-                env={"NB_STATE_DIR": "/home/user/.config/wingman/office"},
+                env={
+                    "NB_STATE_DIR": "/home/user/.config/wingman/office",
+                    "XDG_CONFIG_HOME": "/home/user/.config/wingman/office/xdg-config",
+                },
             )
 
         unit_file = unit_dir / "wingman-office.service"
@@ -237,6 +240,10 @@ class TestLinuxRegister:
             in content
         )
         assert 'Environment="NB_STATE_DIR=/home/user/.config/wingman/office"' in content
+        assert (
+            'Environment="XDG_CONFIG_HOME=/home/user/.config/wingman/office/xdg-config"'
+            in content
+        )
         assert "WantedBy=default.target" in content
 
         assert mock_run.call_count == 3  # daemon-reload + enable + linger probe

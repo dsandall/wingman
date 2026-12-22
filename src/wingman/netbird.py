@@ -56,12 +56,18 @@ def has_net_bind_capability(netbird_bin: str) -> bool | None:
     return _has_file_capability(netbird_bin, "cap_net_bind_service")
 
 
+def _merge_env(env: Mapping[str, str]) -> dict[str, str] | None:
+    """`env` on top of ours; None, meaning "inherit" to subprocess, when empty."""
+    return {**os.environ, **env} if env else None
+
+
 def run_service(
     netbird_bin: str,
     config_path: Path,
     daemon_addr: str,
     log_file: Path,
-    env: Mapping[str, str] | None = None,
+    *,
+    env: Mapping[str, str],
 ) -> subprocess.Popen[Any]:
     cmd = [
         netbird_bin,
@@ -79,9 +85,8 @@ def run_service(
     kwargs: dict[str, Any] = {
         "stdout": log_handle,
         "stderr": log_handle,
+        "env": _merge_env(env),
     }
-    if env:
-        kwargs["env"] = {**os.environ, **env}
 
     if sys.platform == "win32":
         CREATE_NEW_PROCESS_GROUP = 0x00000200
@@ -100,7 +105,8 @@ def run_up(
     setup_key: str | None = None,
     interface_name: str | None = None,
     profile: str | None = None,
-    env: Mapping[str, str] | None = None,
+    *,
+    env: Mapping[str, str],
 ) -> subprocess.CompletedProcess[str]:
     cmd = [
         netbird_bin,
@@ -115,12 +121,12 @@ def run_up(
     if interface_name:
         cmd += ["--interface-name", interface_name]
     # NetBird 0.72+ selects a named profile; without --profile the client falls
-    # back to the user's *default* active profile (in ~/.config/netbird), which
-    # does not exist inside the instance's isolated NB_STATE_DIR. Pass both the
-    # profile and the runtime env so the client and daemon agree on the state.
+    # back to the active profile in its per-user config dir, which need not exist
+    # inside the instance's NB_STATE_DIR. Pass both the profile and the runtime
+    # env so the client and daemon agree on the state.
     if profile:
         cmd += ["--profile", profile]
-    run_env = {**os.environ, **env} if env else None
+    run_env = _merge_env(env)
     if setup_key:
         return subprocess.run(
             cmd, capture_output=True, text=True, check=False, env=run_env
@@ -132,26 +138,38 @@ def run_up(
 def run_down(
     netbird_bin: str,
     daemon_addr: str,
+    *,
+    env: Mapping[str, str],
 ) -> subprocess.CompletedProcess[str]:
     cmd = [netbird_bin, "down", "--daemon-addr", daemon_addr]
-    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        cmd, capture_output=True, text=True, check=False, env=_merge_env(env)
+    )
 
 
 def run_status(
     netbird_bin: str,
     daemon_addr: str,
     detail: bool = False,
+    *,
+    env: Mapping[str, str],
 ) -> subprocess.CompletedProcess[str]:
     cmd = [netbird_bin, "status", "--daemon-addr", daemon_addr]
     if detail:
         cmd.append("--detail")
-    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        cmd, capture_output=True, text=True, check=False, env=_merge_env(env)
+    )
 
 
 def run_status_json(
     netbird_bin: str,
     daemon_addr: str,
+    *,
+    env: Mapping[str, str],
 ) -> subprocess.CompletedProcess[str]:
     """Run `netbird status --json` and return raw stdout (caller parses JSON)."""
     cmd = [netbird_bin, "status", "--daemon-addr", daemon_addr, "--json"]
-    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        cmd, capture_output=True, text=True, check=False, env=_merge_env(env)
+    )

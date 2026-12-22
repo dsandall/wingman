@@ -19,6 +19,7 @@ interface name.
 - `src/wingman/daemon.py` — Daemon process management
 - `src/wingman/netbird.py` — Shelling out to netbird binary
 - `src/wingman/platform.py` — OS-specific logic (paths, sockets, interface names)
+- `src/wingman/browser.py` — `wingman-open-browser` launcher: opens the SSO page with the user's own environment
 - `tests/` — Unit tests (mocked, no real netbird needed)
 - `packaging/arch/` — AUR package, pacman capability hook, wheel-group DNS rule
 - `packaging/debian/` + `debian/` — native Debian package, dpkg path trigger, sudo-group DNS rule
@@ -36,8 +37,11 @@ uv run wingman --help     # Run CLI
 ## Architecture Notes
 
 - All platform branching is in `platform.py` — other modules are OS-agnostic
-- `platform.py` now also resolves NetBird runtime details per instance (`config` path + runtime env), including Linux non-root `NB_STATE_DIR` handling
-- `netbird.py` shells out to NetBird and supports runtime env injection for daemon startup; `run_up` also forwards `NB_STATE_DIR` and selects the instance's `--profile` (NetBird 0.72+) so the client doesn't fall back to the user's default profile
+- `platform.derive_netbird_runtime` resolves how to run NetBird for an instance: a `NetbirdRuntime` with the config path, `daemon_env` (for `netbird service run`, written into the systemd unit) and `client_env` (for every CLI call)
+- On Linux both envs isolate two directories. `NB_STATE_DIR=<instance>` holds the daemon's state. `XDG_CONFIG_HOME=<instance>/xdg-config` moves NetBird's **per-user client config** (`<XDG_CONFIG_HOME>/netbird`), which `NB_STATE_DIR` doesn't cover: `<profile-id>.state.json`, with the account email the CLI sends as login hint, and `active_profile.txt`, which `up --profile` rewrites. Every instance has the profile ID `default`, so without it instances share one email and the daemon rejects the second account's login (`login returned an account other than the one this profile is bound to`), and each `up` overwrites the primary install's active profile. NetBird has no flag or variable of its own for this directory. The same check now works per instance: logging in to an instance with another account is refused until its `xdg-config/netbird/*.state.json` is removed
+- That isolation has limits: under `sudo` NetBird ignores `XDG_CONFIG_HOME` and reads the invoking user's `~/.config`; on macOS the path is hardcoded; on Windows wingman sets no env
+- The browser NetBird opens for SSO inherits `client_env`, and an isolated `XDG_CONFIG_HOME` would give it the wrong default browser or an empty Chromium profile. So `client_env` sets `BROWSER` to the `wingman-open-browser` console script (found next to the running `wingman`), which restores the user's `BROWSER`/`XDG_CONFIG_HOME` from `WINGMAN_USER_*` and execs their browser or `xdg-open`. It is set only when the user's env already shows a graphical session: NetBird takes a non-empty `BROWSER` as proof of one and would drop the device code flow on headless hosts
+- `netbird.py` shells out to NetBird; `env` is a required keyword on every `run_*` function, so the type checker flags a call that forgets the instance's env. `run_up` also selects the instance's `--profile` (NetBird 0.72+) so the client doesn't fall back to the user's default profile
 - `instance.py` orchestrates but delegates to `config`, `daemon`, `netbird`, and `service` modules
 - Linux user systemd units include required runtime environment variables (for example `NB_STATE_DIR`) when persistence is registered; after registering a `--user` unit, `service.py` points the user at `loginctl enable-linger` if linger is off (a `--user` unit only starts on boot once linger is enabled)
 - On Linux the daemon lifecycle is **owned by systemd**: `up` registers + `systemctl [--user] start`s the unit (waiting for the socket) and `down` stops it, so the running daemon is the unit (`systemctl status` shows `active`, no orphaned process). `service.py` exposes `start_service`/`stop_service`/`is_service_active`/`service_main_pid`; `status`/`list` query systemd first. Where no service manager exists (containers, macOS, Windows) wingman falls back to a directly-supervised daemon tracked via PID files with stale-PID detection

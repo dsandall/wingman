@@ -9,11 +9,26 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from wingman.browser import find_browser_launcher, make_browser_env
+
 
 @dataclass(frozen=True)
 class PlatformConfig:
     config_root: Path
     interface_prefix: str
+
+
+@dataclass(frozen=True)
+class NetbirdRuntime:
+    """How to run NetBird for one instance.
+
+    `daemon_env` goes to `netbird service run`; `client_env` to the CLI calls
+    against that daemon.
+    """
+
+    config_path: Path
+    daemon_env: dict[str, str]
+    client_env: dict[str, str]
 
 
 def _is_root() -> bool:
@@ -155,19 +170,36 @@ def _resolv_conf_is_resolved(resolv_conf: Path) -> bool:
     )
 
 
-def derive_netbird_runtime(config_dir: Path) -> tuple[Path, dict[str, str]]:
-    """Resolve netbird config path and runtime env for an instance directory."""
+def derive_netbird_runtime(config_dir: Path) -> NetbirdRuntime:
+    """Resolve netbird config path and runtime envs for an instance directory."""
     if sys.platform != "linux":
-        return config_dir / "config.json", {}
+        return NetbirdRuntime(
+            config_path=config_dir / "config.json", daemon_env={}, client_env={}
+        )
 
     # Always isolate NetBird state per instance on Linux. Without this a root
     # daemon shares the default /var/lib/netbird with the system install (and
     # any other instance), inherits its active profile, and fights over that
     # profile's interface (e.g. wt0). Non-root additionally avoids /var/lib
     # permission issues.
-    env = {"NB_STATE_DIR": str(config_dir)}
-    if not _is_root():
-        user = getpass.getuser()
-        return config_dir / user / "personal.json", env
+    #
+    # NB_STATE_DIR doesn't cover NetBird's per-user client config
+    # (<XDG_CONFIG_HOME>/netbird): the account email it sends as login hint, and
+    # the active profile. Every instance uses the same profile ID, so sharing
+    # that dir sends one account's email with another's login, which the daemon
+    # then rejects. A subdirectory, because programs netbird starts may write
+    # their own config there too.
+    env = {
+        "NB_STATE_DIR": str(config_dir),
+        "XDG_CONFIG_HOME": str(config_dir / "xdg-config"),
+    }
+    if _is_root():
+        config_path = config_dir / "config.json"
+    else:
+        config_path = config_dir / getpass.getuser() / "personal.json"
 
-    return config_dir / "config.json", env
+    launcher = find_browser_launcher()
+    browser_env = make_browser_env(launcher, os.environ) if launcher else {}
+    return NetbirdRuntime(
+        config_path=config_path, daemon_env=env, client_env={**env, **browser_env}
+    )

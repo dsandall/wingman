@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,15 +14,20 @@ from wingman.config import (
     write_metadata,
     write_pid,
 )
-from wingman.platform import PlatformConfig
+from wingman.platform import NetbirdRuntime, PlatformConfig
 
 
 def _mock_platform(tmp_path: Path) -> PlatformConfig:
     return PlatformConfig(config_root=tmp_path, interface_prefix="wt")
 
 
-def _mock_runtime(tmp_path: Path, name: str) -> tuple[Path, dict[str, str]]:
-    return tmp_path / name / "config.json", {}
+def _mock_runtime(tmp_path: Path, name: str) -> NetbirdRuntime:
+    # Distinct envs, so swapping the daemon and client env fails a test.
+    return NetbirdRuntime(
+        config_path=tmp_path / name / "config.json",
+        daemon_env={"WINGMAN_TEST_ENV": "daemon"},
+        client_env={"WINGMAN_TEST_ENV": "client"},
+    )
 
 
 class TestUp:
@@ -325,6 +331,9 @@ class TestUp:
 
         platform = _mock_platform(tmp_path)
         mock_register = MagicMock()
+        mock_run_up = MagicMock(
+            return_value=MagicMock(returncode=0, stdout="Connected")
+        )
 
         with (
             patch("wingman.instance.get_platform_config", return_value=platform),
@@ -339,10 +348,7 @@ class TestUp:
             patch("wingman.instance.start_service", return_value=True),
             patch("wingman.instance._wait_daemon_ready", return_value=True),
             patch("wingman.instance.service_main_pid", return_value=42),
-            patch(
-                "wingman.instance.run_up",
-                return_value=MagicMock(returncode=0, stdout="Connected"),
-            ),
+            patch("wingman.instance.run_up", mock_run_up),
             patch(
                 "wingman.instance.derive_daemon_addr",
                 return_value="tcp://127.0.0.1:52200",
@@ -366,8 +372,9 @@ class TestUp:
             config_path=tmp_path / "office" / "config.json",
             daemon_addr="tcp://127.0.0.1:52200",
             log_file=tmp_path / "office" / "daemon.log",
-            env={},
+            env={"WINGMAN_TEST_ENV": "daemon"},
         )
+        assert mock_run_up.call_args.kwargs["env"] == {"WINGMAN_TEST_ENV": "client"}
 
         metadata = read_metadata(tmp_path, "office")
         assert metadata is not None
@@ -1057,7 +1064,7 @@ class TestInstanceConnected:
             "wingman.instance.run_status_json",
             return_value=MagicMock(returncode=returncode, stdout=stdout),
         ):
-            return _instance_connected("netbird", "addr")
+            return _instance_connected("netbird", "addr", {})
 
     def test_connected(self) -> None:
         assert self._check(0, json.dumps({"management": {"connected": True}}))
@@ -1073,6 +1080,88 @@ class TestInstanceConnected:
 
     def test_null_management(self) -> None:
         assert not self._check(0, json.dumps({"management": None}))
+
+
+class TestClientEnv:
+    """Every CLI call against an instance runs with that instance's client env."""
+
+    CLIENT_ENV: ClassVar[dict[str, str]] = {"WINGMAN_TEST_ENV": "client"}
+
+    def test_instance_connected(self) -> None:
+        from wingman.instance import _instance_connected
+
+        with patch(
+            "wingman.instance.run_status_json", return_value=MagicMock(returncode=1)
+        ) as mock_status:
+            _instance_connected("netbird", "addr", self.CLIENT_ENV)
+
+        assert mock_status.call_args.kwargs["env"] == self.CLIENT_ENV
+
+    def test_start_polls_with_client_env(self, tmp_path: Path) -> None:
+        from wingman.instance import _start_instance_daemon
+
+        with (
+            patch("wingman.instance.register_service") as mock_register,
+            patch("wingman.instance.start_service", return_value=True),
+            patch("wingman.instance.service_main_pid", return_value=42),
+            patch("wingman.instance.time.sleep"),
+            patch(
+                "wingman.instance.run_status", return_value=MagicMock(returncode=0)
+            ) as mock_status,
+        ):
+            _start_instance_daemon(
+                name="office",
+                netbird_bin="netbird",
+                runtime=_mock_runtime(tmp_path, "office"),
+                daemon_addr="addr",
+                log_file=tmp_path / "daemon.log",
+                platform=_mock_platform(tmp_path),
+            )
+
+        assert mock_status.call_args.kwargs["env"] == self.CLIENT_ENV
+        assert mock_register.call_args.kwargs["env"] == {"WINGMAN_TEST_ENV": "daemon"}
+
+    @pytest.mark.parametrize(
+        ("command", "netbird_call", "running"),
+        [
+            ("down", "run_down", True),
+            ("down", "run_down", False),
+            ("status", "run_status", True),
+            ("peers", "run_status_json", True),
+        ],
+    )
+    def test_command_derives_env_from_instance_dir(
+        self, tmp_path: Path, command: str, netbird_call: str, running: bool
+    ) -> None:
+        from wingman import instance
+
+        ensure_instance_dir(tmp_path, "office")
+        write_metadata(
+            tmp_path, InstanceMetadata("office", "url", "addr", "wt7", 42, "t")
+        )
+        netbird_result = MagicMock(returncode=0, stdout="{}", stderr="")
+
+        with (
+            patch(
+                "wingman.instance.get_platform_config",
+                return_value=_mock_platform(tmp_path),
+            ),
+            patch("wingman.instance.find_netbird_bin", return_value="netbird"),
+            patch("wingman.instance.is_service_active", return_value=running),
+            patch("wingman.instance.stop_service"),
+            patch("wingman.instance.unregister_service"),
+            patch(
+                "wingman.instance.derive_netbird_runtime",
+                return_value=_mock_runtime(tmp_path, "office"),
+            ) as mock_derive,
+            patch(
+                f"wingman.instance.{netbird_call}", return_value=netbird_result
+            ) as mock_call,
+        ):
+            getattr(instance, command)("office")
+
+        mock_derive.assert_called_once_with(tmp_path / "office")
+        assert mock_call.call_args.kwargs["env"] == self.CLIENT_ENV
 
 
 class TestPeersAcrossInstances:

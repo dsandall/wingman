@@ -28,6 +28,7 @@ dependencies = [
 
 [project.scripts]
 wingman = "wingman.cli:app"
+wingman-open-browser = "wingman.browser:main"
 
 [project.urls]
 Homepage = "https://github.com/dsandall/wingman"

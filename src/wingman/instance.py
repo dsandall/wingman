@@ -15,6 +15,7 @@ from rich.table import Table
 from wingman.config import (
     InstanceMetadata,
     ensure_instance_dir,
+    instance_dir,
     list_instances,
     read_last_seen,
     read_metadata,
@@ -40,6 +41,7 @@ from wingman.netbird import (
     run_up,
 )
 from wingman.platform import (
+    NetbirdRuntime,
     PlatformConfig,
     derive_daemon_addr,
     derive_interface_name,
@@ -151,7 +153,13 @@ def _instance_running(name: str, platform: PlatformConfig) -> bool:
     return pid is not None and is_process_alive(pid)
 
 
-def _instance_connected(netbird_bin: str, daemon_addr: str) -> bool:
+def _derive_client_env(name: str, platform: PlatformConfig) -> dict[str, str]:
+    return derive_netbird_runtime(instance_dir(platform.config_root, name)).client_env
+
+
+def _instance_connected(
+    netbird_bin: str, daemon_addr: str, client_env: dict[str, str]
+) -> bool:
     """Whether a running daemon is actually logged in and connected.
 
     A live daemon says nothing about the session: it also runs while logged out
@@ -159,7 +167,7 @@ def _instance_connected(netbird_bin: str, daemon_addr: str) -> bool:
     In the logged-out states `netbird status --json` prints a plain-text hint
     instead of JSON, so anything unparseable counts as not connected.
     """
-    result = run_status_json(netbird_bin, daemon_addr)
+    result = run_status_json(netbird_bin, daemon_addr, env=client_env)
     if result.returncode != 0:
         return False
     try:
@@ -171,11 +179,16 @@ def _instance_connected(netbird_bin: str, daemon_addr: str) -> bool:
     return bool((data.get("management") or {}).get("connected"))
 
 
-def _wait_daemon_ready(netbird_bin: str, daemon_addr: str, attempts: int = 20) -> bool:
+def _wait_daemon_ready(
+    netbird_bin: str,
+    daemon_addr: str,
+    client_env: dict[str, str],
+    attempts: int = 20,
+) -> bool:
     """Poll until the daemon answers on its socket — systemd start is async."""
     for _ in range(attempts):
         time.sleep(0.25)
-        if run_status(netbird_bin, daemon_addr).returncode == 0:
+        if run_status(netbird_bin, daemon_addr, env=client_env).returncode == 0:
             return True
     return False
 
@@ -183,10 +196,9 @@ def _wait_daemon_ready(netbird_bin: str, daemon_addr: str, attempts: int = 20) -
 def _start_instance_daemon(
     name: str,
     netbird_bin: str,
-    config_path,
+    runtime: NetbirdRuntime,
     daemon_addr: str,
     log_file,
-    runtime_env: dict[str, str],
     platform: PlatformConfig,
 ) -> tuple[int | None, bool]:
     """Bring the daemon up, preferring the service manager (systemd).
@@ -198,25 +210,27 @@ def _start_instance_daemon(
     register_service(
         name=name,
         netbird_bin=netbird_bin,
-        config_path=config_path,
+        config_path=runtime.config_path,
         daemon_addr=daemon_addr,
         log_file=log_file,
-        env=runtime_env,
+        env=runtime.daemon_env,
     )
     started = start_service(name)
     if started is None:
         pid = start_daemon(
             netbird_bin=netbird_bin,
-            config_path=config_path,
+            config_path=runtime.config_path,
             daemon_addr=daemon_addr,
             config_root=platform.config_root,
             name=name,
             log_file=log_file,
-            env=runtime_env,
+            env=runtime.daemon_env,
         )
         return pid, False
 
-    if not started or not _wait_daemon_ready(netbird_bin, daemon_addr):
+    if not started or not _wait_daemon_ready(
+        netbird_bin, daemon_addr, runtime.client_env
+    ):
         typer.echo(
             f"Service for '{name}' failed to start. Check the daemon log "
             f"({log_file}) or the unit status.",
@@ -240,7 +254,7 @@ def up(
     _warn_dns_unavailable(netbird_bin)
     platform = get_platform_config()
     config_dir = ensure_instance_dir(platform.config_root, name)
-    config_path, runtime_env = derive_netbird_runtime(config_dir)
+    runtime = derive_netbird_runtime(config_dir)
     log_file = config_dir / "daemon.log"
 
     resolved_addr = daemon_addr or derive_daemon_addr(name, platform)
@@ -250,7 +264,9 @@ def up(
     # personal.json); the profile name is that file's stem. The flat root-style
     # config.json (config_path.parent == config_dir) predates profiles and needs
     # no --profile selector.
-    profile = config_path.stem if config_path.parent != config_dir else None
+    profile = (
+        runtime.config_path.stem if runtime.config_path.parent != config_dir else None
+    )
 
     metadata = read_metadata(platform.config_root, name)
     if _instance_running(name, platform):
@@ -259,14 +275,16 @@ def up(
                 register_service(
                     name=name,
                     netbird_bin=netbird_bin,
-                    config_path=config_path,
+                    config_path=runtime.config_path,
                     daemon_addr=metadata.daemon_addr,
                     log_file=log_file,
-                    env=runtime_env,
+                    env=runtime.daemon_env,
                 )
                 metadata.service_registered = True
                 write_metadata(platform.config_root, metadata)
-            if _instance_connected(netbird_bin, metadata.daemon_addr):
+            if _instance_connected(
+                netbird_bin, metadata.daemon_addr, runtime.client_env
+            ):
                 typer.echo(f"Instance '{name}' is already running.")
                 return
             # The daemon is up but the session isn't (logged out, expired, or
@@ -284,7 +302,7 @@ def up(
                 setup_key,
                 metadata.interface_name,
                 profile=profile,
-                env=runtime_env,
+                env=runtime.client_env,
             )
             if result.returncode != 0:
                 typer.echo(f"Failed to connect: {result.stderr}", err=True)
@@ -303,16 +321,15 @@ def up(
     if pid:
         remove_pid(platform.config_root, name)
 
-    seed_netbird_config(config_path, resolved_iface)
+    seed_netbird_config(runtime.config_path, resolved_iface)
 
     typer.echo(f"Starting daemon for instance '{name}'...")
     daemon_pid, managed = _start_instance_daemon(
         name=name,
         netbird_bin=netbird_bin,
-        config_path=config_path,
+        runtime=runtime,
         daemon_addr=resolved_addr,
         log_file=log_file,
-        runtime_env=runtime_env,
         platform=platform,
     )
 
@@ -324,7 +341,7 @@ def up(
         setup_key,
         resolved_iface,
         profile=profile,
-        env=runtime_env,
+        env=runtime.client_env,
     )
     if result.returncode != 0:
         typer.echo(f"Failed to connect: {result.stderr}", err=True)
@@ -353,6 +370,7 @@ def down(name: str) -> None:
         raise typer.Exit(1)
 
     netbird_bin = find_netbird_bin()
+    client_env = _derive_client_env(name, platform)
     active = is_service_active(name)
     pid = read_pid(platform.config_root, name)
     supervised = pid is not None and is_process_alive(pid)
@@ -360,13 +378,14 @@ def down(name: str) -> None:
     if not active and not supervised:
         if pid is not None:
             remove_pid(platform.config_root, name)
-        run_down(netbird_bin, metadata.daemon_addr)  # best-effort disconnect
+        # best-effort disconnect
+        run_down(netbird_bin, metadata.daemon_addr, env=client_env)
         unregister_service(name)
         typer.echo(f"Instance '{name}' is not running (cleaned up).")
         return
 
     typer.echo(f"Disconnecting instance '{name}'...")
-    result = run_down(netbird_bin, metadata.daemon_addr)
+    result = run_down(netbird_bin, metadata.daemon_addr, env=client_env)
     if result.returncode != 0:
         typer.echo(f"Warning: disconnect failed: {result.stderr}", err=True)
 
@@ -408,7 +427,11 @@ def _show_instance_status(name: str, platform: PlatformConfig) -> None:
 
     if alive or reachable:
         netbird_bin = find_netbird_bin()
-        result = run_status(netbird_bin, metadata.daemon_addr)
+        result = run_status(
+            netbird_bin,
+            metadata.daemon_addr,
+            env=_derive_client_env(name, platform),
+        )
         if active:
             label = "systemd"
         elif alive:
@@ -671,7 +694,9 @@ def _collect_instance_peers(
     netbird_bin = find_netbird_bin()
 
     # Fetch JSON status for structured peer data (name, status, ip, last seen).
-    json_result = run_status_json(netbird_bin, metadata.daemon_addr)
+    json_result = run_status_json(
+        netbird_bin, metadata.daemon_addr, env=_derive_client_env(name, platform)
+    )
     if json_result.returncode != 0:
         typer.echo(f"--- {name} (unreachable) ---")
         return None
