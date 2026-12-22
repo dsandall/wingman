@@ -13,15 +13,20 @@ from wingman.config import (
     write_metadata,
     write_pid,
 )
-from wingman.platform import PlatformConfig
+from wingman.platform import NetbirdRuntime, PlatformConfig
 
 
 def _mock_platform(tmp_path: Path) -> PlatformConfig:
     return PlatformConfig(config_root=tmp_path, interface_prefix="wt")
 
 
-def _mock_runtime(tmp_path: Path, name: str) -> tuple[Path, dict[str, str]]:
-    return tmp_path / name / "config.json", {}
+def _mock_runtime(tmp_path: Path, name: str) -> NetbirdRuntime:
+    # Distinct envs, so swapping the daemon and client env fails a test.
+    return NetbirdRuntime(
+        config_path=tmp_path / name / "config.json",
+        daemon_env={"WINGMAN_TEST_ENV": "daemon"},
+        client_env={"WINGMAN_TEST_ENV": "client"},
+    )
 
 
 class TestUp:
@@ -325,6 +330,9 @@ class TestUp:
 
         platform = _mock_platform(tmp_path)
         mock_register = MagicMock()
+        mock_run_up = MagicMock(
+            return_value=MagicMock(returncode=0, stdout="Connected")
+        )
 
         with (
             patch("wingman.instance.get_platform_config", return_value=platform),
@@ -339,10 +347,7 @@ class TestUp:
             patch("wingman.instance.start_service", return_value=True),
             patch("wingman.instance._wait_daemon_ready", return_value=True),
             patch("wingman.instance.service_main_pid", return_value=42),
-            patch(
-                "wingman.instance.run_up",
-                return_value=MagicMock(returncode=0, stdout="Connected"),
-            ),
+            patch("wingman.instance.run_up", mock_run_up),
             patch(
                 "wingman.instance.derive_daemon_addr",
                 return_value="tcp://127.0.0.1:52200",
@@ -366,8 +371,9 @@ class TestUp:
             config_path=tmp_path / "office" / "config.json",
             daemon_addr="tcp://127.0.0.1:52200",
             log_file=tmp_path / "office" / "daemon.log",
-            env={},
+            env={"WINGMAN_TEST_ENV": "daemon"},
         )
+        assert mock_run_up.call_args.kwargs["env"] == {"WINGMAN_TEST_ENV": "client"}
 
         metadata = read_metadata(tmp_path, "office")
         assert metadata is not None

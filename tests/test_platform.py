@@ -124,10 +124,11 @@ class TestDeriveNetbirdRuntime:
             patch("wingman.platform._is_root", return_value=False),
             patch("wingman.platform.getpass.getuser", return_value="alice"),
         ):
-            config_path, env = derive_netbird_runtime(config_dir)
+            runtime = derive_netbird_runtime(config_dir)
 
-        assert config_path == config_dir / "alice" / "personal.json"
-        assert env == {"NB_STATE_DIR": str(config_dir)}
+        assert runtime.config_path == config_dir / "alice" / "personal.json"
+        assert runtime.daemon_env == {"NB_STATE_DIR": str(config_dir)}
+        assert runtime.client_env == {"NB_STATE_DIR": str(config_dir)}
 
     def test_linux_root_isolates_state_dir(self) -> None:
         config_dir = Path("/root/.config/wingman/office")
@@ -135,20 +136,22 @@ class TestDeriveNetbirdRuntime:
             patch("wingman.platform.sys.platform", "linux"),
             patch("wingman.platform._is_root", return_value=True),
         ):
-            config_path, env = derive_netbird_runtime(config_dir)
+            runtime = derive_netbird_runtime(config_dir)
 
-        assert config_path == config_dir / "config.json"
+        assert runtime.config_path == config_dir / "config.json"
         # Root must also isolate NB_STATE_DIR, or the daemon shares
         # /var/lib/netbird with the system install and collides over wt0.
-        assert env == {"NB_STATE_DIR": str(config_dir)}
+        assert runtime.daemon_env == {"NB_STATE_DIR": str(config_dir)}
+        assert runtime.client_env == {"NB_STATE_DIR": str(config_dir)}
 
     def test_non_linux_uses_plain_config(self) -> None:
         config_dir = Path("/Users/user/.config/wingman/office")
         with patch("wingman.platform.sys.platform", "darwin"):
-            config_path, env = derive_netbird_runtime(config_dir)
+            runtime = derive_netbird_runtime(config_dir)
 
-        assert config_path == config_dir / "config.json"
-        assert env == {}
+        assert runtime.config_path == config_dir / "config.json"
+        assert runtime.daemon_env == {}
+        assert runtime.client_env == {}
 
 
 class TestDeriveInterfaceName:

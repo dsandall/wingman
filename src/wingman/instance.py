@@ -186,7 +186,7 @@ def _start_instance_daemon(
     config_path,
     daemon_addr: str,
     log_file,
-    runtime_env: dict[str, str],
+    daemon_env: dict[str, str],
     platform: PlatformConfig,
 ) -> tuple[int | None, bool]:
     """Bring the daemon up, preferring the service manager (systemd).
@@ -201,7 +201,7 @@ def _start_instance_daemon(
         config_path=config_path,
         daemon_addr=daemon_addr,
         log_file=log_file,
-        env=runtime_env,
+        env=daemon_env,
     )
     started = start_service(name)
     if started is None:
@@ -212,7 +212,7 @@ def _start_instance_daemon(
             config_root=platform.config_root,
             name=name,
             log_file=log_file,
-            env=runtime_env,
+            env=daemon_env,
         )
         return pid, False
 
@@ -240,7 +240,7 @@ def up(
     _warn_dns_unavailable(netbird_bin)
     platform = get_platform_config()
     config_dir = ensure_instance_dir(platform.config_root, name)
-    config_path, runtime_env = derive_netbird_runtime(config_dir)
+    runtime = derive_netbird_runtime(config_dir)
     log_file = config_dir / "daemon.log"
 
     resolved_addr = daemon_addr or derive_daemon_addr(name, platform)
@@ -250,7 +250,9 @@ def up(
     # personal.json); the profile name is that file's stem. The flat root-style
     # config.json (config_path.parent == config_dir) predates profiles and needs
     # no --profile selector.
-    profile = config_path.stem if config_path.parent != config_dir else None
+    profile = (
+        runtime.config_path.stem if runtime.config_path.parent != config_dir else None
+    )
 
     metadata = read_metadata(platform.config_root, name)
     if _instance_running(name, platform):
@@ -259,10 +261,10 @@ def up(
                 register_service(
                     name=name,
                     netbird_bin=netbird_bin,
-                    config_path=config_path,
+                    config_path=runtime.config_path,
                     daemon_addr=metadata.daemon_addr,
                     log_file=log_file,
-                    env=runtime_env,
+                    env=runtime.daemon_env,
                 )
                 metadata.service_registered = True
                 write_metadata(platform.config_root, metadata)
@@ -284,7 +286,7 @@ def up(
                 setup_key,
                 metadata.interface_name,
                 profile=profile,
-                env=runtime_env,
+                env=runtime.client_env,
             )
             if result.returncode != 0:
                 typer.echo(f"Failed to connect: {result.stderr}", err=True)
@@ -303,16 +305,16 @@ def up(
     if pid:
         remove_pid(platform.config_root, name)
 
-    seed_netbird_config(config_path, resolved_iface)
+    seed_netbird_config(runtime.config_path, resolved_iface)
 
     typer.echo(f"Starting daemon for instance '{name}'...")
     daemon_pid, managed = _start_instance_daemon(
         name=name,
         netbird_bin=netbird_bin,
-        config_path=config_path,
+        config_path=runtime.config_path,
         daemon_addr=resolved_addr,
         log_file=log_file,
-        runtime_env=runtime_env,
+        daemon_env=runtime.daemon_env,
         platform=platform,
     )
 
@@ -324,7 +326,7 @@ def up(
         setup_key,
         resolved_iface,
         profile=profile,
-        env=runtime_env,
+        env=runtime.client_env,
     )
     if result.returncode != 0:
         typer.echo(f"Failed to connect: {result.stderr}", err=True)

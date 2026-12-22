@@ -16,6 +16,19 @@ class PlatformConfig:
     interface_prefix: str
 
 
+@dataclass(frozen=True)
+class NetbirdRuntime:
+    """How to run NetBird for one instance.
+
+    `daemon_env` goes to `netbird service run`; `client_env` to the CLI calls
+    against that daemon.
+    """
+
+    config_path: Path
+    daemon_env: dict[str, str]
+    client_env: dict[str, str]
+
+
 def _is_root() -> bool:
     if hasattr(os, "getuid"):
         return os.getuid() == 0  # type: ignore[attr-defined]
@@ -155,10 +168,12 @@ def _resolv_conf_is_resolved(resolv_conf: Path) -> bool:
     )
 
 
-def derive_netbird_runtime(config_dir: Path) -> tuple[Path, dict[str, str]]:
-    """Resolve netbird config path and runtime env for an instance directory."""
+def derive_netbird_runtime(config_dir: Path) -> NetbirdRuntime:
+    """Resolve netbird config path and runtime envs for an instance directory."""
     if sys.platform != "linux":
-        return config_dir / "config.json", {}
+        return NetbirdRuntime(
+            config_path=config_dir / "config.json", daemon_env={}, client_env={}
+        )
 
     # Always isolate NetBird state per instance on Linux. Without this a root
     # daemon shares the default /var/lib/netbird with the system install (and
@@ -166,8 +181,8 @@ def derive_netbird_runtime(config_dir: Path) -> tuple[Path, dict[str, str]]:
     # profile's interface (e.g. wt0). Non-root additionally avoids /var/lib
     # permission issues.
     env = {"NB_STATE_DIR": str(config_dir)}
-    if not _is_root():
-        user = getpass.getuser()
-        return config_dir / user / "personal.json", env
-
-    return config_dir / "config.json", env
+    if _is_root():
+        config_path = config_dir / "config.json"
+    else:
+        config_path = config_dir / getpass.getuser() / "personal.json"
+    return NetbirdRuntime(config_path=config_path, daemon_env=env, client_env=dict(env))
