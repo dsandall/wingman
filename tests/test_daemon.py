@@ -23,7 +23,9 @@ class TestStartDaemon:
         mock_proc.pid = 42
 
         with (
-            patch("wingman.daemon.netbird.run_service", return_value=mock_proc),
+            patch(
+                "wingman.daemon.netbird.run_service", return_value=mock_proc
+            ) as mock_run_service,
             patch("wingman.daemon.is_process_alive", return_value=True),
         ):
             pid = start_daemon(
@@ -33,8 +35,11 @@ class TestStartDaemon:
                 config_root=tmp_path,
                 name="office",
                 log_file=tmp_path / "office" / "daemon.log",
+                env={"NB_STATE_DIR": "/state/office"},
             )
             assert pid == 42
+        env = mock_run_service.call_args.kwargs["env"]
+        assert env == {"NB_STATE_DIR": "/state/office"}
 
     def test_start_failure(self, tmp_path: Path) -> None:
         ensure_instance_dir(tmp_path, "office")
@@ -54,6 +59,7 @@ class TestStartDaemon:
                     config_root=tmp_path,
                     name="office",
                     log_file=tmp_path / "office" / "daemon.log",
+                    env={},
                 )
                 raise AssertionError("Should have raised RuntimeError")
             except RuntimeError as e:

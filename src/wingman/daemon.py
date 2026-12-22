@@ -54,9 +54,10 @@ def start_daemon(
     config_root: Path,
     name: str,
     log_file: Path,
-    env: dict[str, str] | None = None,
+    *,
+    env: dict[str, str],
 ) -> int:
-    proc = netbird.run_service(netbird_bin, config_path, daemon_addr, log_file, env)
+    proc = netbird.run_service(netbird_bin, config_path, daemon_addr, log_file, env=env)
     write_pid(config_root, name, proc.pid)
 
     for _ in range(10):

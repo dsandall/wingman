@@ -1,8 +1,21 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
-from wingman.netbird import find_netbird_bin, has_net_admin_capability, run_up
+import pytest
+
+from wingman.netbird import (
+    find_netbird_bin,
+    has_net_admin_capability,
+    run_down,
+    run_service,
+    run_status,
+    run_status_json,
+    run_up,
+)
 
 
 class TestFindNetbirdBin:
@@ -70,11 +83,66 @@ class TestRunUp:
                 "unix:///tmp/work.sock",
                 "https://mgmt.example.com",
                 setup_key="KEY123",
+                env={},
             )
 
         cmd = mock_run.call_args.args[0]
         assert "--profile" not in cmd
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        lambda env: run_up("netbird", "addr", "https://mgmt", env=env),
+        lambda env: run_up("netbird", "addr", "https://mgmt", "KEY123", env=env),
+        lambda env: run_down("netbird", "addr", env=env),
+        lambda env: run_status("netbird", "addr", env=env),
+        lambda env: run_status_json("netbird", "addr", env=env),
+    ],
+    ids=["up-interactive", "up-setup-key", "down", "status", "status-json"],
+)
+class TestCliCallEnv:
+    def test_merges_over_own_environment(
+        self, run: Callable[[Mapping[str, str]], Any]
+    ) -> None:
+        own = {"PATH": "/usr/bin", "NB_STATE_DIR": "/state/other"}
+        with (
+            patch.dict("os.environ", own, clear=True),
+            patch("subprocess.run") as mock_run,
+        ):
+            run({"NB_STATE_DIR": "/state/work"})
+
+        assert mock_run.call_args.kwargs["env"] == {
+            "PATH": "/usr/bin",
+            "NB_STATE_DIR": "/state/work",
+        }
+
+    def test_inherits_when_empty(self, run: Callable[[Mapping[str, str]], Any]) -> None:
+        with patch("subprocess.run") as mock_run:
+            run({})
+
         assert mock_run.call_args.kwargs["env"] is None
+
+
+class TestRunService:
+    def test_merges_env_over_own_environment(self, tmp_path: Path) -> None:
+        own = {"PATH": "/usr/bin", "NB_STATE_DIR": "/state/other"}
+        with (
+            patch.dict("os.environ", own, clear=True),
+            patch("subprocess.Popen") as mock_popen,
+        ):
+            run_service(
+                "netbird",
+                tmp_path / "config.json",
+                "addr",
+                tmp_path / "daemon.log",
+                env={"NB_STATE_DIR": "/state/work"},
+            )
+
+        assert mock_popen.call_args.kwargs["env"] == {
+            "PATH": "/usr/bin",
+            "NB_STATE_DIR": "/state/work",
+        }
 
 
 class TestHasNetAdminCapability:
